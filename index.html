@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#15131b">
+  <meta name="description" content="Un juego de plataformas donde tus intentos anteriores vuelven como copias físicas.">
+  <title>TE ESTORBAS</title>
+  <link rel="icon" type="image/png" href="assets/branding/emblem.png">
+  <link rel="stylesheet" href="css/arcade.css">
+  <script src="js/levels.js" defer></script>
+  <script src="js/replay.js" defer></script>
+  <script src="js/sound.js" defer></script>
+  <script src="js/input.js" defer></script>
+  <script src="js/game.js" defer></script>
+</head>
+<body>
+  <main class="app" id="app">
+    <section class="menu" id="menu" aria-labelledby="game-title">
+      <div class="menu-content">
+        <p class="kicker menu-brand"><img src="assets/branding/emblem.png" alt="" width="44" height="44">Taller de bucles</p>
+        <h1 id="game-title"><img src="assets/branding/wordmark.png" alt="TE ESTORBAS" width="1420" height="242"></h1>
+        <p class="premise">Rebobina. Usa tu copia para llegar a la salida.</p>
+        <nav class="menu-actions" aria-label="Menú principal">
+          <button class="menu-play" id="play">Jugar</button>
+          <button id="show-levels">Elegir nivel</button>
+          <button id="weekly"><span>Reto semanal</span><small>Nivel extra · Intermedio a difícil</small></button>
+          <button id="show-options">Opciones</button>
+        </nav>
+        <p id="progress" class="progress"></p>
+      </div>
+    </section>
+
+    <section class="game-shell" id="game-shell" aria-label="Partida" hidden>
+      <header class="status">
+        <div class="stage-name"><span class="label" id="room-number"></span><h2 id="room-title"></h2></div>
+        <div class="meters">
+          <div class="fuses" id="fuses" hidden></div>
+          <div class="copies"><span class="label">Copias <kbd>R</kbd></span><div id="copies" aria-label="Copias activas"></div></div>
+          <span class="clock" id="clock">0.0 s</span>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="pause">Pausa <kbd>Esc</kbd></button>
+        </div>
+      </header>
+      <div class="stage">
+        <div class="screen">
+          <canvas width="960" height="460" id="game" tabindex="0" aria-label="Nivel del juego"></canvas>
+          <div class="touch-controls" aria-label="Controles táctiles">
+            <div class="touch-group">
+              <button type="button" data-input="left" aria-label="Izquierda">◀</button>
+              <button type="button" data-input="right" aria-label="Derecha">▶</button>
+            </div>
+            <div class="touch-group">
+              <button type="button" id="rewind" aria-label="Crear copia">R</button>
+              <button type="button" data-input="jump" aria-label="Saltar">Saltar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="overlay" id="overlay" hidden>
+      <div class="card" id="result-card" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+        <p class="kicker" id="overlay-tag"></p>
+        <h2 id="overlay-title"></h2>
+        <p id="overlay-body"></p>
+        <div id="overlay-actions" class="actions"></div>
+      </div>
+      <section class="card pause-card" id="pause-card" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+        <div class="pause-heading">
+          <p class="kicker" id="pause-context"></p>
+          <h2 id="pause-title">En pausa</h2>
+          <p id="pause-level" class="pause-level"></p>
+        </div>
+        <dl class="pause-stats">
+          <div><dt>Tiempo</dt><dd id="pause-time"></dd></div>
+          <div><dt>Copias</dt><dd id="pause-copies"></dd></div>
+          <div id="pause-fuse-stat" hidden><dt>Fusibles</dt><dd id="pause-fuses"></dd></div>
+        </dl>
+        <div class="pause-hint">
+          <h3>Pista del nivel</h3>
+          <p id="pause-hint"></p>
+        </div>
+        <div class="pause-actions">
+          <button type="button" class="primary" id="pause-resume">Continuar <kbd>Esc</kbd></button>
+          <button type="button" id="pause-restart">Reiniciar nivel <kbd>L</kbd></button>
+          <button type="button" id="pause-options">Opciones</button>
+          <button type="button" class="pause-exit" id="pause-menu">Menú principal</button>
+        </div>
+      </section>
+    </div>
+    <div class="overlay" id="panel" hidden>
+      <section class="card panel-card" role="dialog" aria-modal="true" aria-labelledby="panel-title">
+        <div class="panel-head"><h2 id="panel-title"></h2><button id="close-panel" type="button">Volver</button></div>
+        <div id="level-select" hidden>
+          <nav class="chapters" id="chapters" aria-label="Capítulos"></nav>
+          <ol class="level-list" id="rooms" aria-label="Niveles del capítulo"></ol>
+        </div>
+        <div id="options" hidden>
+          <div class="option"><span id="sound-label">Efectos de sonido</span><button type="button" id="sound" aria-labelledby="sound-label" aria-pressed="true"></button></div>
+          <div class="option"><span id="effects-label">Destellos y animaciones</span><button type="button" id="effects" aria-labelledby="effects-label" aria-pressed="true"></button></div>
+          <h3>Controles</h3>
+          <p class="control-help">A / D o flechas para moverte. Espacio, W o flecha arriba para saltar. Crea una copia con R en cada nivel. L reinicia el nivel y Esc pausa. En una pantalla táctil, usa los botones superpuestos.</p>
+        </div>
+      </section>
+    </div>
+    <p id="notice" class="notice" role="status" hidden></p>
+  </main>
+</body>
+</html>
