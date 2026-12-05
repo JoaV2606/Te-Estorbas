@@ -7,16 +7,17 @@
   <meta name="description" content="Un juego de plataformas donde tus intentos anteriores vuelven como copias físicas.">
   <title>TE ESTORBAS</title>
   <link rel="icon" type="image/png" href="assets/branding/emblem.png">
-  <link rel="stylesheet" href="css/arcade.css">
+  <link rel="stylesheet" href="css/arcade.css?v=8">
   <script src="js/levels.js" defer></script>
   <script src="js/replay.js" defer></script>
-  <script src="js/sound.js" defer></script>
+  <script src="js/sound.js?v=8" defer></script>
   <script src="js/input.js" defer></script>
-  <script src="js/game.js" defer></script>
+  <script src="js/game.js?v=8" defer></script>
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4239945496646168" crossorigin="anonymous"></script>
 </head>
 <body>
   <main class="app" id="app">
+    <audio id="ambience" preload="none" loop></audio>
     <section class="menu" id="menu" aria-labelledby="game-title">
       <div class="menu-content">
         <p class="kicker menu-brand"><img src="assets/branding/emblem.png" alt="" width="44" height="44">Taller de bucles</p>
@@ -99,10 +100,12 @@
           <ol class="level-list" id="rooms" aria-label="Niveles del capítulo"></ol>
         </div>
         <div id="options" hidden>
+          <div class="option"><span id="music-label">Música ambiental</span><button type="button" id="music" aria-labelledby="music-label" aria-pressed="true"></button></div>
+          <div class="option"><label for="music-volume">Volumen de música</label><div class="volume-control"><input id="music-volume" type="range" min="0" max="100" step="1" value="60"><output id="music-value" for="music-volume">60%</output></div></div>
           <div class="option"><span id="sound-label">Efectos de sonido</span><button type="button" id="sound" aria-labelledby="sound-label" aria-pressed="true"></button></div>
           <div class="option"><span id="effects-label">Destellos y animaciones</span><button type="button" id="effects" aria-labelledby="effects-label" aria-pressed="true"></button></div>
           <h3>Controles</h3>
-          <p class="control-help">A / D o flechas para moverte. Espacio, W o flecha arriba para saltar. Crea una copia con R en cada nivel. L reinicia el nivel y Esc pausa. En una pantalla táctil, usa los botones superpuestos.</p>
+          <p class="control-help">A / D o flechas para moverte. Espacio, W o flecha arriba para saltar. Mantén el botón pulsado para saltar más alto. Crea una copia con R. L reinicia el nivel y Esc pausa. En una pantalla táctil, usa los botones superpuestos.</p>
         </div>
       </section>
     </div>

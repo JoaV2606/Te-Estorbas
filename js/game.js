@@ -1,4 +1,7 @@
 const W = 960, H = 460, PW = 32, PH = 37, LIMIT = 2400;
+const RUN_SPEED = 4.9, GROUND_GAIN = 3.3, AIR_GAIN = 2.5;
+const JUMP_SPEED = -10.8, GRAVITY = .62, TAP_JUMP_SPEED = -4.2;
+const COYOTE_FRAMES = 5, BUFFER_FRAMES = 6, MIN_RISE_FRAMES = 5;
 const el = id => document.getElementById(id);
 const canvas = el('game');
 const ctx = canvas.getContext('2d');
@@ -10,20 +13,28 @@ function asset(path) {
 const sprites = Object.fromEntries(['idle','run','jump','jump-v2','copy','copy-run-a','copy-run-b','copy-jump']
   .map(name=>[name,asset(`sprites/${name}.png`)]));
 const art = Object.fromEntries(['catwalk','door','switch','marker','gate','fuse'].map(name=>[name,asset(`art/${name}.png`)]));
-const backdrops = Object.fromEntries(['workshop','turbines','vault'].map(name=>[name,asset(`art/${name}.webp`)]));
+const backdrops = Object.fromEntries(['workshop','viaduct','turbines','substation','vault','core','greenhouse'].map(name=>[name,asset(`art/${name}.webp`)]));
+const materials = {
+  workshop:['#25212d','#ecac86','#4c3446'], viaduct:['#222b40','#b7d5ea','#384762'],
+  turbines:['#232c31','#bcd4b3','#3c5359'], substation:['#32212d','#ffb56d','#634135'],
+  vault:['#24263d','#cac4f0','#46466a'], core:['#172936','#81e6e4','#315364'],
+  greenhouse:['#253137','#abdbad','#394b43'],
+};
 const ready = image => image.complete && image.naturalWidth;
 const input = createInput();
 const buttons = [...document.querySelectorAll('[data-input]')];
 const params = new URLSearchParams(location.hash.slice(1));
 const linkRoom = Number(params.get('sala')) - 1;
 const linkVersion = params.get('v');
-const challengeIsWeekly = linkVersion==='4' && params.has('extra');
+const challengeIsWeekly = ['4','5'].includes(linkVersion) && params.has('extra');
 const challengeRoom = challengeIsWeekly
   ? weeklyLevels.findIndex(room=>room.id===params.get('extra'))
-  : ['2','3','4'].includes(linkVersion) ? linkRoom : legacyRooms[linkRoom];
+  : ['2','3','4','5'].includes(linkVersion) ? linkRoom : legacyRooms[linkRoom];
 const challengeCopies = Number(params.get('copias'));
 const challengeTime = Number(params.get('tiempo'));
 const hasChallenge = Number.isInteger(challengeCopies) && challengeCopies >= 1 && challengeCopies <= 3 && Number.isInteger(challengeTime) && challengeTime > 0 && challengeTime <= LIMIT;
+const linkedRoom = (challengeIsWeekly?weeklyLevels:levels)[challengeRoom];
+const outdatedChallenge = linkedRoom?.revised && linkVersion!=='5';
 const previous = Array(levels.length).fill(null);
 const storage = {
   read(key) { try {return localStorage.getItem(key);} catch {return null;} },
@@ -44,7 +55,7 @@ const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').ma
 const savedEffects = storage.read('te-estorbas-effects');
 let effects = savedEffects===null ? !reducedMotion : savedEffects==='true';
 const particles = [];
-const matchesChallenge = () => hasChallenge&&weekly===challengeIsWeekly&&levelIndex===challengeRoom;
+const matchesChallenge = () => hasChallenge&&!outdatedChallenge&&weekly===challengeIsWeekly&&levelIndex===challengeRoom;
 
 function button(label, handler, primary = false) {
   const node = document.createElement('button');
@@ -58,6 +69,7 @@ function button(label, handler, primary = false) {
 const nextRoom = () => Math.max(0,previous.findIndex(record=>!record));
 const clearInput = () => {
   input.clear();
+  if(player) player.jumpQueue=0;
   buttons.forEach(node=>node.classList.remove('pressed'));
 };
 const focusBoard = () => el('game').focus({preventScroll:true});
@@ -76,6 +88,8 @@ function showMenu(focus=true) {
   el('panel').hidden=true;
   closeOverlay();
   mode='menu';
+  duckMusic=false;
+  setMusicScene('menu');
   el('game-shell').hidden=true;
   el('menu').hidden=false;
   const cleared=previous.filter(Boolean).length;
@@ -154,6 +168,7 @@ function loadRoom(index, isWeekly = false) {
   weekly = isWeekly;
   level = (weekly?weeklyLevels:levels)[index];
   const chapter=weekly?null:chapters[Math.floor(index/5)];
+  setMusicScene(weekly?level.art:chapter.art);
   copies = [];
   replay = null;
   el('panel').hidden = true;
@@ -169,13 +184,14 @@ function startAttempt() {
   dismissNotice();
   warnedAboutCopy=false;
   particles.length=0;
-  player = {x:level.start[0], y:level.start[1]-PH, vx:0, vy:0, ground:true, face:1, pose:0};
+  player = {x:level.start[0],y:level.start[1]-PH,vx:0,vy:0,ground:true,face:1,pose:0,coyote:0,jumpQueue:0,rise:-1};
   trail = [snapshot()];
   tick = 0;
   collected = new Set();
   fuseFrames = level.fuses.map(()=>Infinity);
   ignored = new Set(copies.map((_, index) => index));
   mode = 'play';
+  duckMusic=false;
   closeOverlay();
   el('copies').replaceChildren(...Array.from({length:3}, (_, index) => {
     const slot = document.createElement('span');
@@ -215,6 +231,7 @@ function closeOverlay() {
 
 function resumeGame() {
   mode='play';
+  duckMusic=false;
   closeOverlay();
   focusBoard();
 }
@@ -225,6 +242,7 @@ function pauseGame() {
   clearInput();
   dismissNotice();
   mode='pause';
+  duckMusic=true;
   const hint=matchesChallenge()
     ? `Marca a superar · ${challengeCopies} ${challengeCopies===1?'copia':'copias'} y ${seconds(challengeTime)}. ${level.hint}` : level.hint;
   el('pause-context').textContent=el('room-number').textContent;
@@ -291,6 +309,37 @@ const activePlates = actors => level.plates.map(([x,y]) => actors.some(actor => 
 const pulsePhase = (frame,[,,period,,offset]) => (frame+offset)%period;
 const pulseClosed = frame => level.pulse && pulsePhase(frame,level.pulse)<level.pulse[2]-level.pulse[3];
 
+function liftPosition(lift,frame) {
+  const mix=(1-Math.cos((frame+(lift.offset??0))*2*Math.PI/lift.period))/2;
+  return [lift.x+lift.dx*mix,lift.y+lift.dy*mix,lift.w];
+}
+
+const onSurface = (x,feet,[left,top,width]) => Math.abs(feet-top)<1 && x+PW>left+2 && x<left+width-2;
+const touchesFuse = (actor,x,y) => Math.abs(actor.x+PW/2-x)<21 && Math.abs(actor.y+PH/2-y)<23;
+const approach = (current,target,amount) => current+Math.max(-amount,Math.min(amount,target-current));
+
+function applyMotionInput(direction,requestedJump,holdingJump) {
+  player.jumpQueue = requestedJump ? BUFFER_FRAMES : Math.max(0,player.jumpQueue-1);
+  player.coyote = player.ground ? COYOTE_FRAMES : Math.max(0,player.coyote-1);
+  const launched = player.jumpQueue>0&&player.coyote>0;
+  if(launched) {
+    player.jumpQueue=0;
+    player.coyote=0;
+    player.rise=0;
+    player.vy=JUMP_SPEED;
+    player.ground=false;
+    beep('jump');
+  }
+  if(player.rise>=0) {
+    if(!holdingJump&&player.rise>=MIN_RISE_FRAMES) player.vy=Math.max(player.vy,TAP_JUMP_SPEED);
+    player.rise=player.vy<0?player.rise+1:-1;
+  }
+  // Releasing a direction stops commanded motion, including in the air.
+  if(!direction) player.vx=0;
+  else player.vx=approach(player.vx,direction*RUN_SPEED,player.ground||launched?GROUND_GAIN:AIR_GAIN);
+  return launched;
+}
+
 function moveHorizontal(oldX, oldY, velocity, solids, before, closed, pulse) {
   let left=0, right=W-PW;
   function floorLimit(x,y,w,h) {
@@ -327,8 +376,8 @@ function step() {
   }
   if (mode !== 'play') return;
   const direction = input.takeDirection();
-  const jump = input.takeJump();
-  if (!tick && !direction && !jump) return;
+  const requestedJump = input.takeJump();
+  if (!tick && !direction && !requestedJump) return;
   const before = ghostsAt(tick);
   const ghosts = ghostsAt(++tick);
   ghosts.forEach((ghost,index) => {
@@ -337,41 +386,47 @@ function step() {
   const solids = ghosts.map((ghost,index) => ignored.has(index) ? null : ghost);
   const closed = level.gate && !activePlates([player,...ghosts]).every(Boolean);
   const pulse = pulseClosed(tick);
+  const oldLifts = level.lifts.map(lift=>liftPosition(lift,tick-1));
+  const lifts = level.lifts.map(lift=>liftPosition(lift,tick));
   const oldX = player.x, oldY = player.y;
   const wasGrounded = player.ground;
-  if (jump && player.ground) {
-    beep('jump');
-    player.vy = -10.8;
-    player.ground = false;
-  }
+  const launched = applyMotionInput(direction,requestedJump,input.held('jump'));
   if (direction) player.face = direction;
   const carry = solids.findIndex((ghost,index) => ghost && before[index] &&
     Math.abs(oldY+PH-before[index].y)<1 && oldX+PW>before[index].x+3 && oldX<before[index].x+PW-3);
-  const carryX = carry === -1 ? 0 : solids[carry].x - before[carry].x;
-  const carryY = carry === -1 || jump ? 0 : solids[carry].y - before[carry].y;
-  player.vx = direction*4.9;
+  const liftUnderfoot = wasGrounded ? oldLifts.findIndex(surface=>onSurface(oldX,oldY+PH,surface)) : -1;
+  const carryX = carry!==-1 ? solids[carry].x-before[carry].x : liftUnderfoot!==-1 ? lifts[liftUnderfoot][0]-oldLifts[liftUnderfoot][0] : 0;
+  const carryY = launched ? 0 : carry!==-1 ? solids[carry].y-before[carry].y : liftUnderfoot!==-1 ? lifts[liftUnderfoot][1]-oldLifts[liftUnderfoot][1] : 0;
   player.x = moveHorizontal(oldX,oldY,player.vx+carryX,solids,before,closed,pulse);
-  player.vy = Math.min(player.vy+.62,15);
+  if(direction&&direction*(player.x-oldX-carryX)<.05) player.vx=0;
+  player.vy = Math.min(player.vy+GRAVITY,15);
   player.y += player.vy+carryY;
   player.ground = false;
   let landing = Infinity;
-  for (const [x,y,w] of level.floors) {
+  for (const [x,y,w] of [...level.floors,...level.ledges]) {
     if (player.x+PW>x+2 && player.x<x+w-2 && oldY+PH<=y+2 && player.y+PH>=y && player.vy>=0) landing=Math.min(landing,y);
   }
+  lifts.forEach(([x,y,w],i)=>{
+    const oldTop=oldLifts[i][1];
+    if(player.x+PW<=x+2 || player.x>=x+w-2 || oldY+PH>oldTop+2 || player.y+PH<y) return;
+    if(player.y-oldY>=y-oldTop-.001) landing=Math.min(landing,y);
+  });
   solids.forEach((ghost,index) => {
     if (!ghost || !before[index] || player.x+PW<=ghost.x+3 || player.x>=ghost.x+PW-3) return;
     if (oldY+PH<=before[index].y+2 && player.y+PH>=ghost.y && player.vy>=0) landing=Math.min(landing,ghost.y);
   });
   if (landing < Infinity) {
+    if(!wasGrounded&&player.vy>5) beep('land');
     player.y=landing-PH;
     player.vy=0;
     player.ground=true;
+    player.rise=-1;
     if(!wasGrounded) burst(player.x+PW/2,landing,'#efb396',6);
   }
-  player.pose = player.ground ? Number(Math.abs(player.x-oldX)>.01) : 2;
+  player.pose = player.ground ? Number(direction!==0&&Math.abs(player.x-oldX)>.01) : 2;
   trail.push(snapshot());
   level.fuses.forEach(([x,y],index)=>{
-    if (!collected.has(index)&&Math.abs(player.x+PW/2-x)<21&&Math.abs(player.y+PH/2-y)<23) {
+    if (!collected.has(index)&&touchesFuse(player,x,y)) {
       fuseFrames[index]=tick;
       collected.add(index);showFuses();beep('fuse');burst(x,y,'#beffce',12);
     }
@@ -387,8 +442,8 @@ function step() {
     beep('win');
     if(!weekly) {
       const record=previous[levelIndex];
-      if (!record || copies.length<record.copies || (copies.length===record.copies && tick<record.tick)) {
-        previous[levelIndex]={copies:copies.length,tick};
+      if (!record || (level.revised&&record.layout!==5) || copies.length<record.copies || (copies.length===record.copies && tick<record.tick)) {
+        previous[levelIndex]={copies:copies.length,tick,layout:5};
         storage.write('te-estorbas-campaign',JSON.stringify(previous));
       }
     }
@@ -411,7 +466,7 @@ function finish() {
 }
 
 function challengeParams() {
-  const room = weekly ? {v:4,extra:level.id} : {v:3,sala:levelIndex+1};
+  const room = weekly ? {v:5,extra:level.id} : {v:5,sala:levelIndex+1};
   return new URLSearchParams({...room,copias:copies.length,tiempo:tick});
 }
 
@@ -501,47 +556,141 @@ function drawActor(actor, frame, ghost = false) {
   ctx.restore();
 }
 
+function drawSceneryParticles(theme,frame) {
+  if(!effects) return;
+  const rain=['viaduct','greenhouse'].includes(theme);
+  const electrical=['core','vault'].includes(theme);
+  for(let i=0;i<(rain?36:22);i++) {
+    const x=(i*137+frame*(rain?1.35:.21))%W;
+    const y=(i*53+(rain?frame*3.1:Math.sin(frame/70+i)*14)+220)%H;
+    if(rain) {
+      for(let j=0;j<3;j++) rect(x-j,y+j*3,1,3,i%4?'#a6c0ef23':'#d2defc58');
+    } else {
+      rect(x,y,i%5===0?2:1,i%5===0?2:1,electrical?'#a5ebf462':i%3?'#ffb57d35':'#adf0cc59');
+    }
+  }
+}
+
+function drawTrack(lift) {
+  const x=lift.x+lift.w/2;
+  for(let i=0;i<=16;i++) {
+    const progress=i/16;
+    rect(x+lift.dx*progress-2,lift.y+lift.dy*progress+7,4,4,i%2?'#827890':'#493a55');
+  }
+  rect(x-6,lift.y+5,12,8,'#89738a');
+  rect(x+lift.dx-6,lift.y+lift.dy+5,12,8,'#89738a');
+}
+
+function drawCatwalk(x,y,w,height,color) {
+  if(ready(art.catwalk)) {
+    const segments=Math.ceil(w/132);
+    for(let i=0;i<segments;i++) ctx.drawImage(art.catwalk,x+w*i/segments,y,w/segments,height);
+  } else rect(x,y+2,w,height-2,'#6d4a5f');
+  rect(x,y,w,2,color);
+}
+
+function drawBeam(x,y,open,signal,frame) {
+  const top=y-122;
+  const gap=Math.round(98*open);
+  rect(x-9,top-8,36,10,'#211927');
+  rect(x-4,top-6,26,4,signal);
+  if(gap<98) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x-2,top,22,122-gap);
+    ctx.clip();
+    if(ready(art.gate)) ctx.drawImage(art.gate,x,top,18,122);
+    else for(let a=top;a<y;a+=14) rect(x,a,18,9,signal);
+    if(effects) rect(x+7,top+(frame*2)%98,4,10,'#ffeea37c');
+    ctx.restore();
+  }
+  rect(x-2,y-6,22,6,'#52334d');
+  rect(x+3,y-4,12,2,signal);
+}
+
+function drawDoor(x,y,opening,unlocked,frame) {
+  const signal=unlocked?'#a9f1c6':'#d8a9ba';
+  if(ready(art.door)) ctx.drawImage(art.door,x-29,y-77,58,77);
+  else {rect(x-27,y-76,54,76,'#65344b');rect(x-20,y-59,40,57,'#381e32');}
+  if(opening>0) {
+    const aperture=[x-15,y-60,30,57];
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(...aperture);
+    ctx.clip();
+    rect(...aperture,'#182232');
+    rect(x-11,y-57,22,53,'#22453e');
+    rect(x-13,y-8,26,5,'#6cbaa0');
+    if(effects) {
+      for(let i=0;i<4;i++) rect(x-9+i*5,y-8-(frame+i*17)%48,2,3,'#b5ffe4a1');
+    }
+    if(ready(art.door)) {
+      // Only the metal leaf slides. The casing stays anchored to the platform.
+      const travel=Math.round(opening*58);
+      ctx.drawImage(art.door,x-29,y-77-travel,58,77);
+    } else rect(x-15,y-60,30,Math.floor(57*(1-opening)),'#65344b');
+    ctx.restore();
+  }
+  rect(x-8,y-73,16,3,signal);
+  ctx.fillStyle=signal;
+  ctx.fillText('Salida',x,y-84);
+}
+
+function transition(frame,test) {
+  if(!effects) return Number(test(frame));
+  let total=0;
+  for(let i=0;i<10;i++) total+=Number(test(Math.max(0,frame-i)));
+  return total/10;
+}
+
 function render() {
   if (mode==='menu') return;
   const frame=mode==='replay'?replay.frame:tick;
   const tracks=mode==='replay'?replay.tracks:null;
   const actor=mode==='replay'?(tracks?.at(-1) ?? trail)[frame]:player;
   const ghosts=tracks ? tracks.slice(0,-1).map(frames=>ghostAt({frames},frame)) : ghostsAt(frame);
-  const visibleFuses=tracks ? level.fuses.map(([x,y])=>!tracks.at(-1).slice(0,frame+1).some(body=>Math.abs(body.x+PW/2-x)<21&&Math.abs(body.y+PH/2-y)<23)) : fuseFrames.map(t=>t>frame);
+  const collectedAt=tracks?replay.fuseFrames:fuseFrames;
+  const visibleFuses=collectedAt.map(time=>time>frame);
+  const atFrame = time => tracks
+    ? [tracks.at(-1)[time],...tracks.slice(0,-1).map(frames=>ghostAt({frames},time))]
+    : [trail[time],...ghostsAt(time)];
   const plates=activePlates([actor,...ghosts]);
   const hasCopy=ghosts.length>0;
   const unlocked=hasCopy&&plates.every(Boolean)&&visibleFuses.every(visible=>!visible);
+  const plateHistory=new Map([[frame,plates]]);
+  function platesAt(time) {
+    if(!plateHistory.has(time)) plateHistory.set(time,activePlates(atFrame(time)));
+    return plateHistory.get(time);
+  }
   ctx.drawImage(scenery,0,0);
-  const backdrop=backdrops[weekly?level.art:chapters[Math.floor(levelIndex/5)].art];
+  const theme=weekly?level.art:chapters[Math.floor(levelIndex/5)].art;
+  const backdrop=backdrops[theme];
+  const [steel,edge,rib]=materials[theme];
   if(ready(backdrop)) {
     const scale=Math.max(W/backdrop.width,H/backdrop.height);
     const width=backdrop.width*scale, height=backdrop.height*scale;
     ctx.drawImage(backdrop,(W-width)/2,(H-height)/2,width,height);
     rect(0,0,W,H,'#16122031');
   }
-  if(effects) {
-    for(let i=0;i<24;i++) {
-      const x=(i*137+frame*.21)%W;
-      const y=(i*53+Math.sin(frame/70+i)*14+220)%H;
-      rect(x,y,i%5===0?2:1,i%5===0?2:1,i%3?'#ffb57d35':'#adf0cc59');
-    }
-  }
+  drawSceneryParticles(theme,frame);
+  level.lifts.forEach(drawTrack);
   for (const [x,y,w] of level.floors) {
-    rect(x,y,w,H-y,'#25212d');
-    if(ready(art.catwalk)){
-      const segments=Math.ceil(w/132);
-      for(let i=0;i<segments;i++) ctx.drawImage(art.catwalk,x+w*i/segments,y,w/segments,38);
-    } else {
-      rect(x,y+2,w,7,'#d17a73');rect(x,y+9,w,5,'#725164');
-    }
-    rect(x,y,w,2,'#ecac86');
+    rect(x,y,w,H-y,steel);
+    drawCatwalk(x,y,w,38,edge);
     if(H-y>64) {
-      rect(x,y+39,w,3,'#4c3446');
+      rect(x,y+39,w,3,rib);
       for(let offset=22;offset<w-12;offset+=58) {
-        rect(x+offset,y+45,10,3,'#4c3446');
+        rect(x+offset,y+45,10,3,rib);
         rect(x+offset,y+49,15,2,'#191620');
       }
     }
+  }
+  for(const [x,y,w] of level.ledges) drawCatwalk(x,y,w,17,edge);
+  for(const lift of level.lifts) {
+    const [x,y,w]=liftPosition(lift,frame);
+    drawCatwalk(x,y,w,20,'#b7e9f8');
+    rect(x+5,y+6,6,3,'#94d9ea');
+    rect(x+w-11,y+6,6,3,'#94d9ea');
   }
   const [sx,sy]=level.start;
   rect(sx-12,sy-4,56,4,'#e8a386');
@@ -553,13 +702,17 @@ function render() {
   }
   level.fuses.forEach(([x,y],index)=>{
     if(!visibleFuses[index]) return;
-    const floatY=y+(effects?Math.sin(frame/13+index)*3:0);
-    if(ready(art.fuse))ctx.drawImage(art.fuse,x-13,floatY-13,26,26);
+    const angle=frame/13+index;
+    const floatY=y+(effects?Math.sin(angle)*4:0);
+    const width=effects?19+7*Math.abs(Math.cos(angle)):26;
+    if(effects) rect(x-15,floatY-2,30,4,'#a3f4c43a');
+    if(ready(art.fuse))ctx.drawImage(art.fuse,x-width/2,floatY-13,width,26);
     else rect(x-5,floatY-5,10,10,'#e5ffe9');
   });
   level.plates.forEach(([x,y],index) => {
     const color=plates[index]?'#a9f1c6':'#ffb46f';
-    if(ready(art.switch))ctx.drawImage(art.switch,x-24,y-(plates[index]?8:14),48,plates[index]?8:14);
+    const height=Math.round(14-6*transition(frame,time=>platesAt(time)[index]));
+    if(ready(art.switch))ctx.drawImage(art.switch,x-24,y-height,48,height);
     rect(x-20,y-4,40,4,color);
     if(!weekly&&levelIndex===0&&!hasCopy) {
       rect(x-11,y-70,22,22,'#271e2a');
@@ -569,38 +722,21 @@ function render() {
   });
   if(level.gate){
     const [x,y]=level.gate;
-    rect(x-9,y-128,36,10,'#1b1826');
     const open=plates.every(Boolean);
-    rect(x-4,y-126,26,5,open?'#a9f1c6':'#ff815f');
-    if(!open) {
-      if(ready(art.gate))ctx.drawImage(art.gate,x,y-122,18,122);
-      else for(let a=y-122;a<y;a+=14) rect(x,a,18,10,'#f77c67');
-    }
+    drawBeam(x,y,transition(frame,time=>platesAt(time).every(Boolean)),open?'#a9f1c6':'#ff815f',frame);
   }
   if(level.pulse) {
     const [x,y,period,openFrames]=level.pulse;
     const phase=pulsePhase(frame,level.pulse);
     const closed=pulseClosed(frame);
     const signal=closed?'#ffad71':'#b1f3d2';
+    drawBeam(x,y,transition(frame,time=>!pulseClosed(time)),signal,frame);
     rect(x-10,y-130,38,12,'#1d1928');
     rect(x-8,y-126,Math.max(2,34*(closed?phase/(period-openFrames):1-(phase-(period-openFrames))/openFrames)),3,signal);
-    rect(x-3,y-3,24,3,signal);
-    if(closed) {
-      if(ready(art.gate))ctx.drawImage(art.gate,x,y-118,18,118);
-      else for(let a=y-118;a<y;a+=12) rect(x,a,18,8,signal);
-    }
   }
   const [ex,ey]=level.exit;
-  const door=unlocked?'#a9f1c6':'#c69aab';
-  if(ready(art.door)) {
-    ctx.globalAlpha=unlocked?1:.62;
-    ctx.drawImage(art.door,ex-29,ey-77,58,77);
-    ctx.globalAlpha=1;
-  } else {
-    rect(ex-27,ey-74,54,74,'#201a2a');rect(ex-23,ey-70,46,64,door);rect(ex-19,ey-65,38,59,'#30273b');
-    rect(ex-15,ey-61,30,52,unlocked?'#426760':'#583c50');rect(ex+7,ey-32,5,5,door);
-  }
-  ctx.fillStyle=door;ctx.fillText('Salida',ex,ey-84);
+  const opening=hasCopy?transition(frame,time=>platesAt(time).every(Boolean)&&collectedAt.every(fuseTick=>fuseTick<=time)):0;
+  drawDoor(ex,ey,opening,unlocked,frame);
   ghosts.forEach((ghost,index)=>{
     drawActor(ghost,frame,true);
     if(!ghost) return;
@@ -643,8 +779,12 @@ function onKeyDown(event) {
 window.addEventListener('keydown',onKeyDown);
 window.addEventListener('keyup',event=>input.releaseKey(event.code));
 window.addEventListener('blur',clearInput);
-window.addEventListener('pagehide',clearInput);
+window.addEventListener('pagehide',()=>{clearInput();music?.pause();});
+window.addEventListener('pageshow',syncMusic);
+document.addEventListener('pointerdown',unlockAudio,{capture:true,once:true});
+document.addEventListener('keydown',unlockAudio,{capture:true,once:true});
 document.addEventListener('visibilitychange',()=>{
+  syncMusic();
   if(!document.hidden) return;
   clearInput();
   if(mode==='play'&&tick>0) pauseGame();
@@ -696,7 +836,28 @@ function toggleLabel(id,enabled) {
   el(id).textContent=enabled?'Activado':'Desactivado';
 }
 toggleLabel('sound',soundOn);
+toggleLabel('music',musicOn);
 toggleLabel('effects',effects);
+function showMusicVolume() {
+  const percent=Math.round(musicVolume*100);
+  el('music-volume').value=percent;
+  el('music-volume').disabled=!musicOn;
+  el('music-value').textContent=`${percent}%`;
+}
+showMusicVolume();
+el('music').addEventListener('click',()=>{
+  musicOn=!musicOn;
+  storage.write('te-estorbas-music',String(musicOn));
+  toggleLabel('music',musicOn);
+  showMusicVolume();
+  if(musicOn) unlockAudio();
+  else syncMusic();
+});
+el('music-volume').addEventListener('input',event=>{
+  musicVolume=Number(event.target.value)/100;
+  storage.write('te-estorbas-music-volume',String(musicVolume));
+  showMusicVolume();
+});
 el('sound').addEventListener('click',()=>{
   soundOn=!soundOn;
   toggleLabel('sound',soundOn);
@@ -710,16 +871,24 @@ el('effects').addEventListener('click',()=>{
   storage.write('te-estorbas-effects',String(effects));
 });
 
-if ((challengeIsWeekly?weeklyLevels:levels)[challengeRoom]&&params.has('tiempo')) {
+if (linkedRoom&&params.has('tiempo')) {
   loadRoom(challengeRoom,challengeIsWeekly);
   const changedRoom=!challengeIsWeekly&&[0,2,8,17].includes(challengeRoom);
-  if(!hasChallenge) notice('Este nivel ahora requiere crear una copia con R.');
-  if(hasChallenge) decodeReplay(changedRoom&&linkVersion!=='3'?null:params.get('repeticion'),challengeCopies,challengeTime).then(tracks=>{
+  if(outdatedChallenge) notice('Esta sala tiene un recorrido nuevo. Se abrió la versión actual del nivel.');
+  else if(!hasChallenge) notice('Este nivel ahora requiere crear una copia con R.');
+  else decodeReplay(changedRoom&&!['3','5'].includes(linkVersion)?null:params.get('repeticion'),challengeCopies,challengeTime).then(tracks=>{
     if (!matchesChallenge() || tick || mode!=='play') return;
     receivedReplay=tracks;
     mode='challenge';
     const actions=[['Jugar el reto',()=>beginRoom(challengeRoom,challengeIsWeekly)]];
-    if(tracks) actions.push(['Ver la repetición',()=>{replay={frame:0,tracks:receivedReplay};mode='replay';closeOverlay();focusBoard();}]);
+    if(tracks) actions.push(['Ver la repetición',()=>{
+      const fuseFrames=level.fuses.map(([x,y])=>{
+        const index=receivedReplay.at(-1).findIndex(actor=>touchesFuse(actor,x,y));
+        return index<0?Infinity:index;
+      });
+      replay={frame:0,tracks:receivedReplay,fuseFrames};
+      mode='replay';closeOverlay();focusBoard();
+    }]);
     actions.push(['Menú principal',showMenu]);
     overlay('Reto recibido','Supera esta marca',`${challengeCopies} ${challengeCopies===1?'copia':'copias'} · ${seconds(challengeTime)}`,actions);
   });
@@ -730,6 +899,7 @@ function loop(now) {
   last=now;
   while(elapsed>=1000/60){step();if(mode==='play'||mode==='replay') advanceParticles();elapsed-=1000/60;}
   render();
+  mixMusic();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
